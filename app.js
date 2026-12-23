@@ -3,21 +3,21 @@ const SERVICE = '7e110001-6e63-4dcb-9d38-666571120000';
 const STATUS = '7e110002-6e63-4dcb-9d38-666571120000';
 const $ = (id) => document.getElementById(id);
 const states = [
-  {title:'Idle',subtitle:'Both LEDs are off.',red:'off',amber:'off'},
-  {title:'Charging',subtitle:'The red indicator is blinking.',red:'blink',amber:'off'},
-  {title:'Charge complete',subtitle:'The red indicator is solid.',red:'on',amber:'off'},
-  {title:'Temperature delay',subtitle:'Charging is paused for pack temperature.',red:'blink',amber:'on'},
+  {title:'Standby',subtitle:'Both red segments are off.',red:'off',amber:'off'},
+  {title:'Charging',subtitle:'Stage 1 blinks the large segment. Stage 2 keeps it solid and blinks the small segment.',red:'blink',amber:'off'},
+  {title:'Fully charged',subtitle:'Both red segments are solid.',red:'on',amber:'on'},
+  {title:'Temperature delay',subtitle:'Charging is paused for pack temperature.',red:'blink',amber:'delay'},
   {title:'Fault',subtitle:'The ESP32 reported a fault.',red:'unknown',amber:'unknown'}
 ];
 let device=null, statusCharacteristic=null, mode='idle', connecting=false;
-function led(id,state){$(id).classList.remove('on','blink'); if(state==='on'||state==='blink')$(id).classList.add(state);}
+function led(id,state){$(id).classList.remove('on','blink','amber'); if(state==='on'||state==='blink')$(id).classList.add(state); if(state==='delay')$(id).classList.add('amber','on');}
 function setStatus(n){
   const s=states[n] || { title:'Waiting for charger',subtitle:'Connect an ESP32 over Bluetooth Low Energy.',red:'unknown',amber:'unknown' };
   $('state').textContent=s.title;$('state-detail').textContent=s.subtitle;
   $('battery').dataset.state=n==null?'':String(n);
   led('red-led',s.red);led('yellow-led',s.amber);
   $('red-label').textContent=({off:'Off',on:'Solid',blink:'Blinking',unknown:'Unknown'})[s.red];
-  $('yellow-label').textContent=({off:'Off',on:'Solid',blink:'Blinking',unknown:'Unknown'})[s.amber];
+  $('yellow-label').textContent=({off:'Off',on:'Solid',blink:'Blinking',delay:'Solid yellow',unknown:'Unknown'})[s.amber];
 }
 function setMode(next){
   mode=next;$('connection').dataset.mode=mode;

@@ -32,8 +32,8 @@
       <p class="state" id="state" aria-live="polite">Waiting for charger</p>
       <p class="state-detail" id="state-detail">Connect an ESP32 over Bluetooth Low Energy.</p>
       <div class="leds">
-        <div class="led-item"><span class="led red" id="red-led"></span><div><b>Red LED</b><span id="red-label">Unknown</span></div></div>
-        <div class="led-item"><span class="led amber" id="yellow-led"></span><div><b>Yellow LED</b><span id="yellow-label">Unknown</span></div></div>
+        <div class="led-item"><span class="led red" id="red-led"></span><div><b>Large segment</b><span id="red-label">Unknown</span></div></div>
+        <div class="led-item"><span class="led red" id="yellow-led"></span><div><b>Small segment</b><span id="yellow-label">Unknown</span></div></div>
       </div>
     </section>
     <div class="actions">
@@ -42,12 +42,12 @@
     </div>
     <div class="demo-picker" id="demo-picker" hidden>
       <label for="demo-state">Simulate LED pattern</label>
-      <select id="demo-state"><option value="0">Idle</option><option value="1" selected>Charging</option><option value="2">Charge complete</option><option value="3">Temperature delay</option><option value="4">Fault</option></select>
+      <select id="demo-state"><option value="0">Standby</option><option value="1" selected>Charging</option><option value="2">Fully charged</option><option value="3">Temperature delay</option><option value="4">Fault</option></select>
     </div>
     <p id="message" class="message" aria-live="polite"></p>
     <details>
       <summary>ESP32 connection details</summary>
-      <p>Advertise a BLE device with a read/notify characteristic containing one byte: 0 = idle, 1 = charging, 2 = complete, 3 = temperature delay, 4 = fault.</p>
+      <p>Advertise a BLE device with a read/notify characteristic containing one byte: 0 = standby, 1 = charging, 2 = fully charged, 3 = temperature delay, 4 = fault.</p>
       <label>Service UUID</label><code>7e110001-6e63-4dcb-9d38-666571120000</code>
       <label>Status characteristic UUID</label><code>7e110002-6e63-4dcb-9d38-666571120000</code>
     </details>
