@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#121310">
+  <meta name="description" content="Test a Bluetooth connection to your ESP32 charger monitor.">
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="apple-touch-icon" href="./icon-192.png">
+  <title>Charger BLE Monitor</title>
+  <link rel="stylesheet" href="./style.css">
+  <script src="./app.js" defer></script>
+</head>
+<body>
+  <main>
+    <header>
+      <div class="brand">
+        <span class="brand-icon" aria-hidden="true">⚡</span>
+        <div><h1>Charger monitor</h1><p>DCB118 · ESP32</p></div>
+      </div>
+      <div class="connection" id="connection" role="status"><span class="dot"></span><span id="connection-label">Disconnected</span></div>
+    </header>
+
+    <section class="status-card" aria-labelledby="status-heading">
+      <div class="status-top">
+        <h2 id="status-heading">Charger status</h2>
+        <span class="source" id="source">Not connected</span>
+      </div>
+      <div class="battery-wrap" aria-hidden="true">
+        <div class="battery" id="battery"><span></span><span></span><span></span></div>
+      </div>
+      <p class="state" id="state" aria-live="polite">Waiting for charger</p>
+      <p class="state-detail" id="state-detail">Connect an ESP32 over Bluetooth Low Energy.</p>
+      <div class="leds">
+        <div class="led-item"><span class="led red" id="red-led"></span><div><b>Red LED</b><span id="red-label">Unknown</span></div></div>
+        <div class="led-item"><span class="led amber" id="yellow-led"></span><div><b>Yellow LED</b><span id="yellow-label">Unknown</span></div></div>
+      </div>
+    </section>
+    <div class="actions">
+      <button id="connect" type="button">Connect via Bluetooth</button>
+      <button id="demo" type="button" class="secondary">Try demo</button>
+    </div>
+    <div class="demo-picker" id="demo-picker" hidden>
+      <label for="demo-state">Simulate LED pattern</label>
+      <select id="demo-state"><option value="0">Idle</option><option value="1" selected>Charging</option><option value="2">Charge complete</option><option value="3">Temperature delay</option><option value="4">Fault</option></select>
+    </div>
+    <p id="message" class="message" aria-live="polite"></p>
+    <details>
+      <summary>ESP32 connection details</summary>
+      <p>Advertise a BLE device with a read/notify characteristic containing one byte: 0 = idle, 1 = charging, 2 = complete, 3 = temperature delay, 4 = fault.</p>
+      <label>Service UUID</label><code>7e110001-6e63-4dcb-9d38-666571120000</code>
+      <label>Status characteristic UUID</label><code>7e110002-6e63-4dcb-9d38-666571120000</code>
+    </details>
+  </main>
+</body>
+</html>
