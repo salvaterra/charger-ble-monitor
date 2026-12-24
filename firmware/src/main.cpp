@@ -3,17 +3,21 @@
   Board: Seeed Studio XIAO ESP32C3
 
   BLE publishes one status byte for the GitHub Pages app.
-  D1/GPIO3 and D2/GPIO4 read the inverted NPN level shifters:
-    CTL HIGH -> GPIO LOW  -> LED on
-    CTL LOW  -> GPIO HIGH -> LED off
-  OTA updates use the board's Wi-Fi access point.
+  The charger switches the LED ground side, so CTL is active low.
+  D2/GPIO4 (large) and D1/GPIO3 (small) read it through inverting NPN level shifters:
+    CTL LOW  -> GPIO HIGH -> LED on
+    CTL HIGH -> GPIO LOW  -> LED off
+  A disconnected CTL or unpowered charger also reads as LED on.
+  The board joins the home Wi-Fi from .env. OTA and the debug page
+  use that LAN address, or dcb118.local.
 
   Status byte:
     0 standby
     1 charging          Stage 1: large blink, small off
                         Stage 2: large solid, small blink or off
     2 fully charged     both segments solid
-    3 temperature delay large blink, yellow/small on
+    3 temperature delay not reported: the yellow LED is not wired, so this
+                        looks like Stage 1 charging
     4 fault
 
   Serial commands at 115200:
@@ -29,23 +33,30 @@
 #include <BLEDevice.h>
 #include <BLEServer.h>
 #include <BLEUtils.h>
+#include <ESPmDNS.h>
 #include <Update.h>
 #include <WebServer.h>
 #include <WiFi.h>
 
+#include "wifi_secrets.h"
+
 static const char *DEVICE_NAME = "DCB118";
 static const char *SERVICE_UUID = "7e110001-6e63-4dcb-9d38-666571120000";
 static const char *STATUS_UUID = "7e110002-6e63-4dcb-9d38-666571120000";
+static const char *DEBUG_UUID = "7e110003-6e63-4dcb-9d38-666571120000";
 
 static const char *OTA_SSID = "DCB118-OTA";
 static const char *OTA_PASSWORD = "dcb118ota";
 static const char *OTA_HOSTNAME = "dcb118";
+static bool wifiStaConnected = false;
+static uint32_t lastWifiCheckMs = 0;
 
-static const int PIN_LARGE = D1;  // GPIO3, LED201 / large Stage 1 segment
-static const int PIN_SMALL = D2;  // GPIO4, LED202 / small Stage 2 segment
+static const int PIN_LARGE = D2;  // GPIO4, LED201 / large Stage 1 segment
+static const int PIN_SMALL = D1;  // GPIO3, LED202 / small Stage 2 segment
 
 static const uint32_t SAMPLE_MS = 50;
 static const size_t WINDOW = 40;  // 2.0 s of history
+static const size_t SETTLE = 3;   // 150 ms before a level change counts
 static const uint8_t STATUS_IDLE = 0;
 static const uint8_t STATUS_CHARGING = 1;
 static const uint8_t STATUS_COMPLETE = 2;
@@ -55,6 +66,8 @@ static const uint8_t STATUS_FAULT = 4;
 enum LedMode { LED_OFF, LED_ON, LED_BLINK };
 
 BLECharacteristic *statusCharacteristic = nullptr;
+BLECharacteristic *debugCharacteristic = nullptr;
+uint32_t lastDebugMs = 0;
 WebServer server(80);
 bool clientConnected = false;
 uint8_t statusByte = STATUS_IDLE;
@@ -78,9 +91,9 @@ class ServerCallbacks : public BLEServerCallbacks {
   }
 };
 
-// NPN collector is open when CTL is low or floating, so the 10k pull-up
-// makes GPIO HIGH mean the charger LED is off.
-static bool gpioMeansLedOn(int level) { return level == LOW; }
+// CTL is active low. The NPN is off when CTL is low, so the 10k pull-up
+// makes GPIO HIGH mean the charger LED is on. A floating CTL looks the same.
+static bool gpioMeansLedOn(int level) { return level == HIGH; }
 
 static uint8_t readLedOn(int pin) {
   return gpioMeansLedOn(digitalRead(pin)) ? 1 : 0;
@@ -93,6 +106,7 @@ static LedMode classify(const uint8_t *samples, size_t count) {
 
   size_t onCount = 0;
   size_t transitions = 0;
+  size_t lastChange = 0;
   bool prev = samples[0] != 0;
   if (prev) {
     onCount++;
@@ -105,12 +119,20 @@ static LedMode classify(const uint8_t *samples, size_t count) {
     }
     if (on != prev) {
       transitions++;
+      lastChange = i;
       prev = on;
     }
   }
 
+  // At most one change: report the present level instead of waiting for the
+  // window to fill, so a newly solid LED does not read as off.
+  if (transitions <= 1) {
+    const bool settled = transitions == 0 || count - lastChange >= SETTLE;
+    return (settled ? prev : !prev) ? LED_ON : LED_OFF;
+  }
+
   const float onRatio = static_cast<float>(onCount) / static_cast<float>(count);
-  if (transitions >= 2 && onRatio > 0.15f && onRatio < 0.85f) {
+  if (onRatio > 0.15f && onRatio < 0.85f) {
     return LED_BLINK;
   }
   if (onRatio >= 0.80f) {
@@ -158,8 +180,10 @@ static uint8_t statusFromLeds(LedMode large, LedMode small) {
   if (large == LED_ON && small == LED_ON) {
     return STATUS_COMPLETE;
   }
+  // Both sensed LEDs are red. Temperature delay lights the yellow LED, which is
+  // not wired, so one solid and one blinking red segment is charging.
   if (large == LED_BLINK && small == LED_ON) {
-    return STATUS_TEMP;
+    return STATUS_CHARGING;
   }
   return STATUS_FAULT;
 }
@@ -182,6 +206,37 @@ static LedMode currentSmall() {
   return classify(ordered, sampleCount);
 }
 
+static const char *levelName(int level) { return level == LOW ? "LOW" : "HIGH"; }
+
+static String debugText() {
+  String body;
+  body.reserve(160);
+  body += F("D2=");
+  body += levelName(digitalRead(PIN_LARGE));
+  body += F(" D1=");
+  body += levelName(digitalRead(PIN_SMALL));
+  body += F(" large=");
+  body += modeName(currentLarge());
+  body += F(" small=");
+  body += modeName(currentSmall());
+  body += F(" status=");
+  body += String(statusByte);
+  body += F(" ");
+  body += statusName(statusByte);
+  return body;
+}
+
+static void publishDebug() {
+  if (debugCharacteristic == nullptr) {
+    return;
+  }
+  const String body = debugText();
+  debugCharacteristic->setValue(body.c_str());
+  if (clientConnected) {
+    debugCharacteristic->notify();
+  }
+}
+
 static void publishStatus(uint8_t next) {
   if (next == statusByte && statusCharacteristic != nullptr) {
     return;
@@ -201,11 +256,67 @@ static void printHelp() {
   Serial.println("commands: help, status, cal, ota");
 }
 
+static IPAddress wifiAddress() {
+  return wifiStaConnected ? WiFi.localIP() : WiFi.softAPIP();
+}
+
 static void printOtaInfo() {
-  Serial.printf("OTA SSID=%s password=%s url=http://%s/\n",
-                OTA_SSID,
+  Serial.printf("OTA host=%s.local ip=%s password=%s url=http://%s/\n",
+                OTA_HOSTNAME,
+                wifiAddress().toString().c_str(),
                 OTA_PASSWORD,
-                WiFi.softAPIP().toString().c_str());
+                wifiAddress().toString().c_str());
+}
+
+static void startMdns() {
+  if (!MDNS.begin(OTA_HOSTNAME)) {
+    Serial.println("mDNS start failed");
+    return;
+  }
+  MDNS.addService("http", "tcp", 80);
+  MDNS.addService("arduino", "tcp", 3232);
+}
+
+static bool connectHomeWifi() {
+  WiFi.mode(WIFI_STA);
+  // ESP-IDF aborts if Wi-Fi modem sleep is off while Bluetooth is on.
+  WiFi.setSleep(true);
+  WiFi.setHostname(OTA_HOSTNAME);
+  WiFi.begin(HOME_SSID, HOME_PASSWORD);
+  Serial.printf("Joining Wi-Fi %s\n", HOME_SSID);
+
+  const uint32_t start = millis();
+  while (WiFi.status() != WL_CONNECTED && millis() - start < 20000) {
+    delay(250);
+  }
+
+  wifiStaConnected = WiFi.status() == WL_CONNECTED;
+  if (wifiStaConnected) {
+    Serial.printf("Wi-Fi connected ip=%s\n", WiFi.localIP().toString().c_str());
+    startMdns();
+    return true;
+  }
+
+  Serial.println("Home Wi-Fi failed, starting recovery AP");
+  WiFi.mode(WIFI_AP);
+  WiFi.softAP(OTA_SSID, OTA_PASSWORD);
+  return false;
+}
+
+static void pollWifi() {
+  if (!wifiStaConnected) {
+    return;
+  }
+  const uint32_t now = millis();
+  if (now - lastWifiCheckMs < 5000) {
+    return;
+  }
+  lastWifiCheckMs = now;
+  if (WiFi.status() != WL_CONNECTED) {
+    Serial.println("Wi-Fi lost, reconnecting");
+    WiFi.disconnect();
+    WiFi.begin(HOME_SSID, HOME_PASSWORD);
+  }
 }
 
 static void printStatus() {
@@ -267,31 +378,77 @@ static void pollSerial() {
   }
 }
 
+static String historyBits(const uint8_t *samples) {
+  String bits;
+  bits.reserve(WINDOW);
+  if (sampleCount < WINDOW) {
+    for (size_t i = 0; i < sampleCount; i++) {
+      bits += samples[i] ? '1' : '0';
+    }
+    return bits;
+  }
+  for (size_t i = 0; i < WINDOW; i++) {
+    bits += samples[(sampleIndex + i) % WINDOW] ? '1' : '0';
+  }
+  return bits;
+}
+
+static String debugJson() {
+  String body;
+  body.reserve(360);
+  body += F("{\"ms\":");
+  body += String(millis());
+  body += F(",\"status\":");
+  body += String(statusByte);
+  body += F(",\"name\":\"");
+  body += statusName(statusByte);
+  body += F("\",\"large\":\"");
+  body += modeName(currentLarge());
+  body += F("\",\"small\":\"");
+  body += modeName(currentSmall());
+  body += F("\",\"large_gpio\":");
+  body += String(digitalRead(PIN_LARGE));
+  body += F(",\"small_gpio\":");
+  body += String(digitalRead(PIN_SMALL));
+  body += F(",\"large_on\":");
+  body += String(readLedOn(PIN_LARGE));
+  body += F(",\"small_on\":");
+  body += String(readLedOn(PIN_SMALL));
+  body += F(",\"large_hist\":\"");
+  body += historyBits(largeSamples);
+  body += F("\",\"small_hist\":\"");
+  body += historyBits(smallSamples);
+  body += F("\"}");
+  return body;
+}
+
 static String htmlPage() {
   String page;
-  page.reserve(1600);
+  page.reserve(2800);
   page += F("<!doctype html><html><head><meta name='viewport' content='width=device-width,initial-scale=1'>");
-  page += F("<title>DCB118 OTA</title><style>body{font:16px sans-serif;max-width:420px;margin:24px auto;padding:0 16px}");
-  page += F("button,input{font:inherit;margin:4px 0} .card{border:1px solid #ccc;border-radius:12px;padding:16px;margin:16px 0}</style></head><body>");
-  page += F("<h1>DCB118</h1><div class='card'><p>Status: <b>");
-  page += String(statusByte);
-  page += F(" ");
-  page += statusName(statusByte);
-  page += F("</b></p><p>Large segment: ");
-  page += modeName(currentLarge());
-  page += F(" (GPIO ");
-  page += String(digitalRead(PIN_LARGE));
-  page += F(")</p><p>Small segment: ");
-  page += modeName(currentSmall());
-  page += F(" (GPIO ");
-  page += String(digitalRead(PIN_SMALL));
-  page += F(")</p><p>GPIO HIGH means the charger LED is off.</p></div>");
+  page += F("<title>DCB118 debug</title><style>body{font:16px sans-serif;max-width:520px;margin:24px auto;padding:0 16px}");
+  page += F("button,input{font:inherit;margin:4px 0} .card{border:1px solid #ccc;border-radius:12px;padding:16px;margin:16px 0}");
+  page += F("code{font-size:13px;word-break:break-all} .on{color:#0a0} .off{color:#666}</style></head><body>");
+  page += F("<h1>DCB118 live debug</h1><div class='card'>");
+  page += F("<p>Status: <b id='status'>...</b></p>");
+  page += F("<p>Large D2/GPIO4: <b id='large'>...</b> pin <span id='large_gpio'>?</span> LED <span id='large_on'>?</span></p>");
+  page += F("<p>Small D1/GPIO3: <b id='small'>...</b> pin <span id='small_gpio'>?</span> LED <span id='small_on'>?</span></p>");
+  page += F("<p>Pin HIGH means the charger LED is on. Pin LOW means it is off.</p>");
+  page += F("<p>Large hist 1=on<br><code id='large_hist'></code></p>");
+  page += F("<p>Small hist 1=on<br><code id='small_hist'></code></p>");
+  page += F("<p>Updated <span id='ms'>0</span> ms</p></div>");
   page += F("<div class='card'><h2>OTA update</h2><form method='POST' action='/update' enctype='multipart/form-data' ");
   page += F("onsubmit=\"this.action='/update?password='+encodeURIComponent(this.password.value)\">");
   page += F("<p><input type='password' name='password' placeholder='OTA password'></p>");
   page += F("<p><input type='file' name='firmware' accept='.bin'></p>");
-  page += F("<p><button type='submit'>Upload firmware</button></p></form>");
-  page += F("<p>Use firmware.bin from PlatformIO.</p></div></body></html>");
+  page += F("<p><button type='submit'>Upload firmware</button></p></form></div>");
+  page += F("<script>const $=id=>document.getElementById(id);async function tick(){try{const j=await(await fetch('/debug',{cache:'no-store'})).json();");
+  page += F("$('status').textContent=j.status+' '+j.name;$('large').textContent=j.large;$('small').textContent=j.small;");
+  page += F("$('large_gpio').textContent=j.large_gpio?'HIGH':'LOW';$('small_gpio').textContent=j.small_gpio?'HIGH':'LOW';");
+  page += F("$('large_on').textContent=j.large_on?'on':'off';$('small_on').textContent=j.small_on?'on':'off';");
+  page += F("$('large_hist').textContent=j.large_hist;$('small_hist').textContent=j.small_hist;$('ms').textContent=j.ms;");
+  page += F("}catch(e){$('status').textContent='read failed';}}setInterval(tick,200);tick();</script>");
+  page += F("</body></html>");
   return page;
 }
 
@@ -300,30 +457,15 @@ static bool otaPasswordOk() {
 }
 
 static void startOta() {
-  WiFi.mode(WIFI_AP);
-  WiFi.setSleep(false);
-  WiFi.softAP(OTA_SSID, OTA_PASSWORD);
+  connectHomeWifi();
   ArduinoOTA.setHostname(OTA_HOSTNAME);
   ArduinoOTA.setPassword(OTA_PASSWORD);
   ArduinoOTA.begin();
 
   server.on("/", HTTP_GET, []() { server.send(200, "text/html", htmlPage()); });
-  server.on("/status", HTTP_GET, []() {
-    String body = "{\"status\":";
-    body += String(statusByte);
-    body += ",\"name\":\"";
-    body += statusName(statusByte);
-    body += "\",\"large\":\"";
-    body += modeName(currentLarge());
-    body += "\",\"small\":\"";
-    body += modeName(currentSmall());
-    body += "\",\"large_gpio\":";
-    body += String(digitalRead(PIN_LARGE));
-    body += ",\"small_gpio\":";
-    body += String(digitalRead(PIN_SMALL));
-    body += "}";
-    server.send(200, "application/json", body);
-  });
+  server.on("/live", HTTP_GET, []() { server.send(200, "text/html", htmlPage()); });
+  server.on("/debug", HTTP_GET, []() { server.send(200, "application/json", debugJson()); });
+  server.on("/status", HTTP_GET, []() { server.send(200, "application/json", debugJson()); });
   server.on(
       "/update", HTTP_POST,
       []() {
@@ -365,6 +507,7 @@ static void startOta() {
 
 static void startBle() {
   BLEDevice::init(DEVICE_NAME);
+  BLEDevice::setMTU(185);
   BLEServer *bleServer = BLEDevice::createServer();
   bleServer->setCallbacks(new ServerCallbacks());
 
@@ -374,6 +517,11 @@ static void startBle() {
       BLECharacteristic::PROPERTY_READ | BLECharacteristic::PROPERTY_NOTIFY);
   statusCharacteristic->addDescriptor(new BLE2902());
   statusCharacteristic->setValue(&statusByte, 1);
+  debugCharacteristic = service->createCharacteristic(
+      DEBUG_UUID,
+      BLECharacteristic::PROPERTY_READ | BLECharacteristic::PROPERTY_NOTIFY);
+  debugCharacteristic->addDescriptor(new BLE2902());
+  debugCharacteristic->setValue("D2=? D1=?");
   service->start();
 
   BLEAdvertising *advertising = BLEDevice::getAdvertising();
@@ -395,11 +543,12 @@ void setup() {
   startBle();
   startOta();
   printHelp();
-  Serial.println("Reading D1/D2. GPIO LOW means the charger LED is on.");
+  Serial.println("Reading D1/D2. GPIO HIGH means the charger LED is on.");
 }
 
 void loop() {
   pollSerial();
+  pollWifi();
   ArduinoOTA.handle();
   server.handleClient();
 
@@ -416,9 +565,12 @@ void loop() {
     sampleCount++;
   }
 
-  if (sampleCount < WINDOW) {
-    return;
+  if (sampleCount >= WINDOW) {
+    publishStatus(statusFromLeds(currentLarge(), currentSmall()));
   }
 
-  publishStatus(statusFromLeds(currentLarge(), currentSmall()));
+  if (now - lastDebugMs >= 200) {
+    lastDebugMs = now;
+    publishDebug();
+  }
 }

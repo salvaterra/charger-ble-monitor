@@ -1,5 +1,7 @@
 .pio/
 .vscode/
 .DS_Store
+.env
 firmware/.pio/
 firmware/.vscode/
+firmware/include/wifi_secrets.h

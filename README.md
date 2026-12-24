@@ -32,29 +32,35 @@ The XIAO advertises as `DCB118` and implements:
 - Status characteristic: `7e110002-6e63-4dcb-9d38-666571120000`
 - Properties: Read and Notify
 - Value: one unsigned byte
+- LED pattern characteristic: `7e110003-6e63-4dcb-9d38-666571120000`, Read and Notify, text containing `large=on small=blink`. The site uses it to draw the actual segments
 
 | Value | State | DCB118 LEDs |
 |---|---|---|
 | 0 | Standby | Both red segments off |
 | 1 | Charging | Stage 1: large segment blinking, small segment off. Stage 2: large segment solid, small segment blinking |
 | 2 | Fully charged | Both red segments solid |
-| 3 | Temperature delay | Large segment blinking, yellow indicator on |
+| 3 | Temperature delay | Large segment blinking, yellow indicator on. Not reported yet: the yellow LED is not wired, so this shows as charging |
 | 4 | Fault | Any other pattern |
 
 ### OTA updates
 
-After the USB flash above, later firmware can be published over Wi-Fi.
+Put the home Wi-Fi name and password in `.env`:
 
-1. Join `DCB118-OTA` with password `dcb118ota`
-2. Open http://192.168.4.1/
-3. Enter OTA password `dcb118ota` and upload `firmware/.pio/build/seeed_xiao_esp32c3/firmware.bin`
+```bash
+SID=your-ssid
+PWD=your-password
+```
 
-Or from a computer already on that network:
+The XIAO joins that network and advertises `dcb118.local`. Keep the computer on the same home Wi-Fi. Do not join `DCB118-OTA` for normal updates.
 
 ```bash
 cd firmware
 pio run -e seeed_xiao_esp32c3_ota -t upload
 ```
+
+The live debug page is http://dcb118.local/live
+
+If home Wi-Fi join fails, the board starts recovery AP `DCB118-OTA` so it can still be updated.
 
 ### LED sensing
 
@@ -64,14 +70,19 @@ The DCB118 has no data connector, so the XIAO reads the two charger LED controls
 LED201_CTL / large segment -- 47k -- 2N3904 base, 100k base to GND
 LED202_CTL / small segment -- 47k -- 2N3904 base, 100k base to GND
 collector -- 10k pull-up to 3V3
-large-segment GPIO -> D1 / GPIO3
-small-segment GPIO -> D2 / GPIO4
+each CTL -- 4.7k -- charger LED common supply
+large-segment GPIO -> D2 / GPIO4
+small-segment GPIO -> D1 / GPIO3
 ```
 
-The transistors invert the charger signals:
+The charger switches the ground side of each LED, so CTL is active low. Tap the LED leg that has no 360 ohm resistor. The transistors invert the signal:
 
-- CTL HIGH turns the transistor on, so GPIO is LOW and the firmware treats the LED as on
-- CTL LOW or floating leaves the transistor off, so the 10k pull-up makes GPIO HIGH and the firmware treats the LED as off
+- CTL LOW leaves the transistor off, so the 10k pull-up makes GPIO HIGH and the firmware treats the LED as on
+- CTL HIGH turns the transistor on, so GPIO is LOW and the firmware treats the LED as off
+
+The 4.7k resistors stop the level shifters from drawing current through the LEDs, which makes them glow dimly when off.
+
+A disconnected CTL wire or an unpowered charger also reads as LED on, so the status shows fully charged if the XIAO is powered without the charger.
 
 Avoid D0, D8, and D9 for sensors; those are ESP32-C3 strapping pins.
 
