@@ -1,6 +1,6 @@
 'use strict';
 // Bump on every site release. Shown at the bottom and used to name the offline cache.
-const VERSION = '6';
+const VERSION = '7';
 const SERVICE = '7e110001-6e63-4dcb-9d38-666571120000';
 const STATUS = '7e110002-6e63-4dcb-9d38-666571120000';
 const LEDS = '7e110003-6e63-4dcb-9d38-666571120000';
@@ -110,7 +110,23 @@ $('connect').addEventListener('click',async()=>{
     message(e?.name==='NotFoundError'?'Charger not connected. Make sure it is powered and nearby, then try again.':'Could not connect to the charger: '+(e?.message||String(e)),true);
   }finally{if(mine===attempt)connecting=false;}
 });
+// GitHub Pages lets browsers reuse files for 10 minutes. Ask the server for the
+// current version, refresh the saved files if it differs, and reload once.
+async function updateSite(){
+  if(mode!=='idle'||connecting)return;
+  try{
+    const code=await (await fetch('./app.js',{cache:'no-store'})).text();
+    const latest=/^const VERSION = '(\d+)';/m.exec(code)?.[1];
+    if(!latest||Number(latest)<=Number(VERSION)||sessionStorage.getItem('updated-to')===latest)return;
+    await Promise.all([location.href,'./','./index.html','./app.js','./style.css'].map((url)=>fetch(url,{cache:'reload'})));
+    if(mode!=='idle'||connecting)return;
+    sessionStorage.setItem('updated-to',latest);
+    location.reload();
+  }catch(e){/* Offline; keep the current version. */}
+}
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)updateSite();});
 $('version').textContent='Version '+VERSION;
 setMode('idle');setStatus(null);rememberCharger();
 if(!navigator.bluetooth)message('Open in Bluefy to use Bluetooth.');
 if('serviceWorker' in navigator && window.isSecureContext){navigator.serviceWorker.register('./sw.js?v='+VERSION).catch(()=>{});}
+updateSite();
