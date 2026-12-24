@@ -6,11 +6,9 @@ Static PWA for a DeWalt DCB118 charger, plus XIAO ESP32C3 firmware. The phone lo
 
 1. Open the GitHub Pages URL in [Bluefy](https://apps.apple.com/app/bluefy-web-ble-browser/id1492822055). Safari and Chrome on iOS cannot use Web Bluetooth.
 2. Power the flashed XIAO ESP32C3.
-3. Tap **Connect via Bluetooth** and choose **DCB118**.
+3. Tap **Connect via Bluetooth**. The first time, the browser asks you to confirm **DCB118**; only the charger is listed. Later connections skip this where the browser supports it.
 
 Desktop Chrome or Edge can use the same HTTPS URL.
-
-The in-page **Try demo** button still works with no hardware.
 
 For local UI work only, run `python3 -m http.server 8080` and open http://localhost:8080 on that same computer. A phone opening the computer's LAN HTTP address will not get Web Bluetooth.
 
@@ -71,8 +69,8 @@ LED201_CTL / large segment -- 47k -- 2N3904 base, 100k base to GND
 LED202_CTL / small segment -- 47k -- 2N3904 base, 100k base to GND
 collector -- 10k pull-up to 3V3
 each CTL -- 4.7k -- charger LED common supply
-large-segment GPIO -> D2 / GPIO4
-small-segment GPIO -> D1 / GPIO3
+large-segment GPIO -> D1 / GPIO3
+small-segment GPIO -> D2 / GPIO4
 ```
 
 The charger switches the ground side of each LED, so CTL is active low. Tap the LED leg that has no 360 ohm resistor. The transistors invert the signal:

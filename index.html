@@ -38,21 +38,8 @@
     </section>
     <div class="actions">
       <button id="connect" type="button">Connect via Bluetooth</button>
-      <button id="demo" type="button" class="secondary">Try demo</button>
-    </div>
-    <div class="demo-picker" id="demo-picker" hidden>
-      <label for="demo-state">Simulate LED pattern</label>
-      <select id="demo-state"><option value="0">Standby</option><option value="1 blink off" selected>Charging, stage 1</option><option value="1 on blink">Charging, stage 2</option><option value="2">Fully charged</option><option value="3">Temperature delay</option><option value="4">Fault</option></select>
     </div>
     <p id="message" class="message" aria-live="polite"></p>
-    <details>
-      <summary>ESP32 connection details</summary>
-      <p>Advertise a BLE device with a read/notify characteristic containing one byte: 0 = standby, 1 = charging, 2 = fully charged, 3 = temperature delay, 4 = fault.</p>
-      <label>Service UUID</label><code>7e110001-6e63-4dcb-9d38-666571120000</code>
-      <label>Status characteristic UUID</label><code>7e110002-6e63-4dcb-9d38-666571120000</code>
-      <p>Optional: a second read/notify characteristic with the live LED pattern as text, such as <b>large=on small=blink</b>.</p>
-      <label>LED pattern characteristic UUID</label><code>7e110003-6e63-4dcb-9d38-666571120000</code>
-    </details>
   </main>
 </body>
 </html>

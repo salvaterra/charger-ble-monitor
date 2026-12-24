@@ -4,7 +4,7 @@
 
   BLE publishes one status byte for the GitHub Pages app.
   The charger switches the LED ground side, so CTL is active low.
-  D2/GPIO4 (large) and D1/GPIO3 (small) read it through inverting NPN level shifters:
+  D1/GPIO3 (large) and D2/GPIO4 (small) read it through inverting NPN level shifters:
     CTL LOW  -> GPIO HIGH -> LED on
     CTL HIGH -> GPIO LOW  -> LED off
   A disconnected CTL or unpowered charger also reads as LED on.
@@ -51,8 +51,8 @@ static const char *OTA_HOSTNAME = "dcb118";
 static bool wifiStaConnected = false;
 static uint32_t lastWifiCheckMs = 0;
 
-static const int PIN_LARGE = D2;  // GPIO4, LED201 / large Stage 1 segment
-static const int PIN_SMALL = D1;  // GPIO3, LED202 / small Stage 2 segment
+static const int PIN_LARGE = D1;  // GPIO3, LED201 / large Stage 1 segment
+static const int PIN_SMALL = D2;  // GPIO4, LED202 / small Stage 2 segment
 
 static const uint32_t SAMPLE_MS = 50;
 static const size_t WINDOW = 40;  // 2.0 s of history
@@ -211,9 +211,9 @@ static const char *levelName(int level) { return level == LOW ? "LOW" : "HIGH"; 
 static String debugText() {
   String body;
   body.reserve(160);
-  body += F("D2=");
+  body += F("D1=");
   body += levelName(digitalRead(PIN_LARGE));
-  body += F(" D1=");
+  body += F(" D2=");
   body += levelName(digitalRead(PIN_SMALL));
   body += F(" large=");
   body += modeName(currentLarge());
@@ -431,8 +431,8 @@ static String htmlPage() {
   page += F("code{font-size:13px;word-break:break-all} .on{color:#0a0} .off{color:#666}</style></head><body>");
   page += F("<h1>DCB118 live debug</h1><div class='card'>");
   page += F("<p>Status: <b id='status'>...</b></p>");
-  page += F("<p>Large D2/GPIO4: <b id='large'>...</b> pin <span id='large_gpio'>?</span> LED <span id='large_on'>?</span></p>");
-  page += F("<p>Small D1/GPIO3: <b id='small'>...</b> pin <span id='small_gpio'>?</span> LED <span id='small_on'>?</span></p>");
+  page += F("<p>Large D1/GPIO3: <b id='large'>...</b> pin <span id='large_gpio'>?</span> LED <span id='large_on'>?</span></p>");
+  page += F("<p>Small D2/GPIO4: <b id='small'>...</b> pin <span id='small_gpio'>?</span> LED <span id='small_on'>?</span></p>");
   page += F("<p>Pin HIGH means the charger LED is on. Pin LOW means it is off.</p>");
   page += F("<p>Large hist 1=on<br><code id='large_hist'></code></p>");
   page += F("<p>Small hist 1=on<br><code id='small_hist'></code></p>");
@@ -521,7 +521,7 @@ static void startBle() {
       DEBUG_UUID,
       BLECharacteristic::PROPERTY_READ | BLECharacteristic::PROPERTY_NOTIFY);
   debugCharacteristic->addDescriptor(new BLE2902());
-  debugCharacteristic->setValue("D2=? D1=?");
+  debugCharacteristic->setValue("D1=? D2=?");
   service->start();
 
   BLEAdvertising *advertising = BLEDevice::getAdvertising();
