@@ -1,4 +1,6 @@
 'use strict';
+// Bump on every site release. Shown at the bottom and used to name the offline cache.
+const VERSION = '6';
 const SERVICE = '7e110001-6e63-4dcb-9d38-666571120000';
 const STATUS = '7e110002-6e63-4dcb-9d38-666571120000';
 const LEDS = '7e110003-6e63-4dcb-9d38-666571120000';
@@ -108,6 +110,7 @@ $('connect').addEventListener('click',async()=>{
     message(e?.name==='NotFoundError'?'Charger not connected. Make sure it is powered and nearby, then try again.':'Could not connect to the charger: '+(e?.message||String(e)),true);
   }finally{if(mine===attempt)connecting=false;}
 });
+$('version').textContent='Version '+VERSION;
 setMode('idle');setStatus(null);rememberCharger();
 if(!navigator.bluetooth)message('Open in Bluefy to use Bluetooth.');
-if('serviceWorker' in navigator && window.isSecureContext){navigator.serviceWorker.register('./sw.js').catch(()=>{});}
+if('serviceWorker' in navigator && window.isSecureContext){navigator.serviceWorker.register('./sw.js?v='+VERSION).catch(()=>{});}
